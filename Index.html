@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
+<title>Phone Stereo VR Demo — Landscape</title>
+<style>
+  :root {
+    --ui-bg: rgba(8,8,12,0.6);
+    --accent: #00d1ff;
+    --text: #fff;
+  }
+  html,body {
+    height: 100%;
+    margin: 0;
+    background: #000;
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    -webkit-font-smoothing: antialiased;
+    -webkit-user-select: none;
+    touch-action: none;
+  }
+
+  /* We place a video feed behind the canvas group when camera is enabled */
+  #cameraFeed {
+    position: fixed;
+    inset: 0;
+    object-fit: cover;
+    width: 100%;
+    height: 100%;
+    transform-origin: center;
+    z-index: 0;
+    display: none; /* toggled on when camera is enabled */
+    filter: contrast(1.05) saturate(1.05);
+  }
+
+  /* container for both eye viewports */
+  #vrContainer {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    z-index: 1;
+    pointer-events: none; /* allow UI elements above to receive touches */
+  }
+
+  canvas {
+    width: 50vw;    /* left/right halves */
+    height: 100vh;
+    display: block;
+  }
+
+  /* UI overlay (buttons) */
+  #ui {
+    position: fixed;
+    right: 12px;
+    top: 12px;
+    z-index: 3;
+    background: var(--ui-bg);
+    padding: 10px;
+    border-radius: 10px;
+    pointer-events: auto;
+    min-width: 180px;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.6);
+  }
+
+  #ui h1 {
+    margin: 0 0 8px 0;
+    font-size: 14px;
+    color: var(--accent);
+    letter-spacing: .6px;
+  }
+
+  .btn {
+    display: block;
+    margin: 6px 0;
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(255,255,255,0.06);
+    color: var(--text);
+    border: 1px solid rgba(255,255,255,0.04);
+    text-align: center;
+    font-size: 14px;
+  }
+  .btn.primary {
+    background: linear-gradient(90deg,#00bcd4,#00d1ff);
+    color: #00272b;
+    font-weight: 600;
+  }
+  .toggleRow {
+    display:flex;
+    gap:8px;
+    align-items:center;
+    margin-top:6px;
+  }
+  .small {
+    font-size:12px;
+    opacity:0.9;
+  }
+
+  #message {
+    position: fixed;
+    left: 12px;
+    bottom: 12px;
+    z-index: 3;
+    background: var(--ui-bg);
+    padding: 8px 10px;
+    border-radius: 8px;
+    pointer-events: none;
+    font-size: 13px;
+  }
+
+  #help {
+    position: fixed;
+    left: 12px;
+    top: 12px;
+    z-index:3;
+    background: var(--ui-bg);
+    padding: 10px;
+    border-radius: 10px;
+    font-size: 13px;
+    max-width: 46%;
+    line-height: 1.25;
+  }
+
+  /* landscape hint if in portrait */
+  #orientationHint {
+    position: fixed;
+    inset: 0;
+    z-index: 5;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(0deg, rgba(0,0,0,0.6), rgba(0,0,0,0.2));
+    color: #fff;
+  }
+  #orientationHint .box {
+    background: rgba(0,0,0,0.7);
+    padding: 18px;
+    border-radius: 12px;
+    text-align:center;
+    max-width: 92%;
+  }
+
+  @media (orientation: portrait) {
+    #orientationHint { display:flex; }
+    /* keep UI visible but instruct user */
+  }
+
+  /* tiny credits */
+  #credits {
+    position: fixed;
+    left: 12px;
+    top: calc(12px + 110px);
+    z-index: 3;
+    font-size: 12px;
+    opacity: 0.9;
+    background: var(--ui-bg);
+    padding: 8px;
+    border-radius: 8px;
+  }
+</style>
+</head>
+<body>
+
+<!-- optional camera feed (behind scene) -->
+<video id="cameraFeed" autoplay muted playsinline></video>
+
+<div id="vrContainer">
+  <!-- main WebGL renderer will attach two canvas elements (one renderer with viewports) -->
+  <!-- We create canvases ourselves and let three.js render to them -->
+  <canvas id="leftEye"></canvas>
+  <canvas id="rightEye"></canvas>
+</div>
+
+<div id="ui" role="region" aria-label="Controls">
+  <h1>Mobile Stereo VR</h1>
+  <button class="btn primary" id="btnFullscreen">Go Fullscreen</button>
+  <button class="btn" id="btnRecenter">Recenter (reset)</button>
+  <div class="toggleRow">
+    <button class="btn" id="btnCamera">Enable Camera</button>
+    <button class="btn" id="btnSensors">Enable Sensors</button>
+  </div>
+  <div class="toggleRow small" style="margin-top:8px;">
+    <button class="btn" id="btnPause">Pause Scene</button>
+  </div>
+</div>
+
+<div id="help" aria-hidden="false">
+  <strong>How to use</strong>
+  <div style="margin-top:6px;">
+    1) Allow sensors/camera when prompted.<br>
+    2) Hold phone in landscape and wear a VR viewer or just look at both halves. <br>
+    3) Rotate phone to look around. Move forward/back by tilting (approximate).
+  </div>
+</div>
+
+<div id="message">Status: idle</div>
+<div id="credits">Built with Three.js — Gyro + Accel + optional Camera</div>
+
+<div id="orientationHint" aria-hidden="true">
+  <div class="box">
+    <h2>Rotate to landscape</h2>
+    <p>Please rotate your phone to landscape for the best experience.</p>
+  </div>
+</div>
+
+<script type="module">
+/* ========= Stereo VR demo (single-file) =========
+   - Uses Three.js (module from CDN)
+   - DeviceOrientation + DeviceMotion integration
+   - Two canvas elements (left/right)
+   - Camera feed behind scene when allowed
+   - Recenter, pause, fullscreen
+   ------------------------------------------------
+   Save as index.html and serve over HTTPS for sensor & camera access
+*/
+
+// Import Three.js from a CDN (module build)
+import * as THREE from 'https://unpkg.com/three@0.158.0/build/three.module.js';
+
+///// Globals & DOM /////
+const leftCanvas = document.getElementById('leftEye');
+const rightCanvas = document.getElementById('rightEye');
+const cameraFeed = document.getElementById('cameraFeed');
+const btnCamera = document.getElementById('btnCamera');
+const btnSensors = document.getElementById('btnSensors');
+const btnRecenter = document.getElementById('btnRecenter');
+const btnFullscreen = document.getElementById('btnFullscreen');
+const btnPause = document.getElementById('btnPause');
+const message = document.getElementById('message');
+
+let sensorsEnabled = false;
+let cameraEnabled = false;
+let paused = false;
+
+///// Three.js setup /////
+const scene = new THREE.Scene();
+
+// simple environment
+scene.background = new THREE.Color(0x87ceeb); // sky-blue
+const ambient = new THREE.HemisphereLight(0xffffff, 0x444444, 0.9);
+scene.add(ambient);
+
+const dir = new THREE.DirectionalLight(0xffffff, 0.6);
+dir.position.set(5, 10, 7.5);
+scene.add(dir);
+
+// ground
+const groundGeo = new THREE.PlaneGeometry(200,200);
+const groundMat = new THREE.MeshStandardMaterial({ color: 0x556b2f, roughness: 1.0 });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI/2;
+ground.position.y = -1.5;
+scene.add(ground);
+
+// some boxes/landmarks to look at
+const boxGeo = new THREE.BoxGeometry(1.6,1.6,1.6);
+for (let i=0;i<20;i++){
+  const m = new THREE.Mesh(boxGeo, new THREE.MeshStandardMaterial({color: new THREE.Color().setHSL(Math.random(),0.6,0.5)}));
+  m.position.set((Math.random()-0.5)*60, (Math.random()*2)-0.8, -Math.random()*80 - 4);
+  m.rotation.y = Math.random()*Math.PI;
+  scene.add(m);
+}
+
+// add a floating "compass" object at the origin for reference
+const tor = new THREE.Mesh(new THREE.TorusGeometry(0.8,0.15,16,60), new THREE.MeshStandardMaterial({color: 0xffcc00}));
+tor.position.set(0,0.6,-3.5);
+scene.add(tor);
+
+// base camera (virtual head)
+const baseCamera = new THREE.PerspectiveCamera(72, (window.innerWidth/2) / window.innerHeight, 0.1, 1000);
+baseCamera.position.set(0, 0.2, 0);
+
+// stereo parameters
+const IPD = 0.064; // inter-pupillary distance in meters (approx 64mm)
+const eyeLeft = baseCamera.clone();
+const eyeRight = baseCamera.clone();
+
+// two renderers targeted at two canvas elements
+const rendererLeft = new THREE.WebGLRenderer({ canvas: leftCanvas, antialias: true, alpha: true });
+const rendererRight = new THREE.WebGLRenderer({ canvas: rightCanvas, antialias: true, alpha: true });
+
+rendererLeft.setPixelRatio(window.devicePixelRatio || 1);
+rendererRight.setPixelRatio(window.devicePixelRatio || 1);
+
+// set size initially
+function resizeRenderers(){
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  // each canvas is half width
+  rendererLeft.setSize(w/2, h);
+  rendererRight.setSize(w/2, h);
+  eyeLeft.aspect = (w/2)/h;
+  eyeRight.aspect = (w/2)/h;
+  eyeLeft.updateProjectionMatrix();
+  eyeRight.updateProjectionMatrix();
+}
+window.addEventListener('resize', resizeRenderers, {passive:true});
+resizeRenderers();
+
+///// Sensor handling (DeviceOrientation + DeviceMotion) /////
+
+// We'll recreate essential behavior of DeviceOrientationControls with screen orientation handling.
+// Convert device orientation (alpha,beta,gamma) to a quaternion for the "head" (baseCamera).
+// We'll maintain an offset quaternion for recentering.
+
+let deviceQuat = new THREE.Quaternion();
+let screenTransform = new THREE.Quaternion();
+let worldTransform = new THREE.Quaternion(-Math.sqrt(0.5),0,0,Math.sqrt(0.5)); // rotation used in three examples
+let eps = 0.000001;
+
+// recenter offset
+let recenterQuat = new THREE.Quaternion();
+
+function setMessage(text){
+  message.textContent = 'Status: ' + text;
+}
+
+function handleOrientationEvent(event){
+  // event.alpha (z), event.beta (x), event.gamma (y) are in degrees
+  const alpha = event.alpha ? THREE.MathUtils.degToRad(event.alpha) : 0; // z
+  const beta  = event.beta  ? THREE.MathUtils.degToRad(event.beta)  : 0; // x
+  const gamma = event.gamma ? THREE.MathUtils.degToRad(event.gamma) : 0; // y
+  const orient = window.screen.orientation ? THREE.MathUtils.degToRad(window.screen.orientation.angle) : 0;
+
+  // from DeviceOrientationControls.js mapping:
+  // set quaternion from Euler in 'Z-X'-Y'' (alpha, beta, -gamma)
+  const euler = new THREE.Euler(); // order 'ZXY' corresponds to yaw(alpha), pitch(beta), roll(-gamma) after some adjustments
+  euler.set(beta, alpha, -gamma, 'YXZ'); // tuned experimentally
+  const q = new THREE.Quaternion().setFromEuler(euler);
+
+  // Apply screen orientation adjustment
+  const screenQ = new THREE.Quaternion();
+  screenQ.setFromAxisAngle(new THREE.Vector3(0,0,1), -orient);
+
+  // final device quaternion
+  deviceQuat.copy(q);
+  deviceQuat.multiply(screenQ);
+
+  // incorporate world transform to align sensor axes with three.js coordinate system
+  deviceQuat.multiply(worldTransform);
+
+  // apply recenter offset
+  deviceQuat.premultiply(recenterQuat);
+
+  // assign to baseCamera quaternion
+  baseCamera.quaternion.copy(deviceQuat);
+}
+
+function requestSensorPermissions(){
+  // Some browsers (iOS) require an explicit permission call
+  // Try DeviceOrientationEvent.requestPermission if present
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    DeviceOrientationEvent.requestPermission().then(response => {
+      if (response === 'granted') {
+        window.addEventListener('deviceorientation', handleOrientationEvent, true);
+        setMessage('sensors enabled (orientation)');
+        sensorsEnabled = true;
+        btnSensors.textContent = 'Disable Sensors';
+      } else {
+        setMessage('device orientation permission denied');
+      }
+    }).catch(err => {
+      setMessage('orientation permission error');
+      console.error(err);
+    });
+  } else {
+    // normal browsers: add listener
+    window.addEventListener('deviceorientation', handleOrientationEvent, true);
+    setMessage('sensors enabled (orientation)');
+    sensorsEnabled = true;
+    btnSensors.textContent = 'Disable Sensors';
+  }
+}
+
+// --- accelerometer-based translation (very approximate) ---
+let lastMotionTime = null;
+let velocity = new THREE.Vector3();
+let positionOffset = new THREE.Vector3(); // applied to baseCamera.position
+let lastAcc = {x:0,y:0,z:0};
+
+function handleMotionEvent(e){
+  // e.accelerationIncludingGravity is often available. We'll use acceleration including gravity then try to high-pass filter gravity out.
+  const acc = e.accelerationIncludingGravity || e.acceleration || {x:0,y:0,z:0};
+  const t = e.timeStamp || performance.now();
+  if (lastMotionTime === null) {
+    lastMotionTime = t;
+    lastAcc = acc;
+    return;
+  }
+  const dt = Math.max(0.001, (t - lastMotionTime) / 1000);
+  lastMotionTime = t;
+
+  // simple high-pass to remove gravity approximation using low-pass on lastAcc
+  const alpha = 0.9; // smoothing
+  lastAcc.x = alpha * lastAcc.x + (1-alpha) * (acc.x || 0);
+  lastAcc.y = alpha * lastAcc.y + (1-alpha) * (acc.y || 0);
+  lastAcc.z = alpha * lastAcc.z + (1-alpha) * (acc.z || 0);
+
+  // estimate linear acceleration by subtracting smoothed gravity-ish vector
+  const lin = {
+    x: (acc.x || 0) - lastAcc.x,
+    y: (acc.y || 0) - lastAcc.y,
+    z: (acc.z || 0) - lastAcc.z
+  };
+
+  // apply to velocity (very loose integration) and add damping to avoid runaway
+  const accelVec = new THREE.Vector3(lin.x, lin.y, lin.z);
+
+  // Rotate acceleration into world coordinates using camera orientation so 'forward' is camera forward
+  accelVec.applyQuaternion(baseCamera.quaternion);
+
+  // scale: sensors are in m/s^2 roughly; we multiply to get comfortable movement speed in scene units
+  const scale = 0.25; // tweak for sensitivity
+  accelVec.multiplyScalar(scale);
+
+  velocity.addScaledVector(accelVec, dt);
+
+  // damping
+  velocity.multiplyScalar(0.92);
+
+  // integrate position
+  positionOffset.addScaledVector(velocity, dt);
+
+  // clamp positionOffset to reasonable bounds
+  positionOffset.clamp(new THREE.Vector3(-50,-5,-120), new THREE.Vector3(50,5,50));
+
+  // apply to baseCamera position (we keep camera's Y a bit higher)
+  baseCamera.position.set(positionOffset.x, positionOffset.y + 0.2, positionOffset.z);
+}
+
+function requestMotionPermission(){
+  if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function'){
+    DeviceMotionEvent.requestPermission().then(response => {
+      if (response === 'granted') {
+        window.addEventListener('devicemotion', handleMotionEvent, true);
+        setMessage('sensors enabled (motion)');
+        sensorsEnabled = true;
+        btnSensors.textContent = 'Disable Sensors';
+      } else {
+        setMessage('motion permission denied');
+      }
+    }).catch(err=>{
+      console.error(err);
+      setMessage('motion permission error');
+    });
+  } else {
+    window.addEventListener('devicemotion', handleMotionEvent, true);
+    setMessage('sensors enabled (motion)');
+    sensorsEnabled = true;
+    btnSensors.textContent = 'Disable Sensors';
+  }
+}
+
+function disableSensors(){
+  window.removeEventListener('deviceorientation', handleOrientationEvent, true);
+  window.removeEventListener('devicemotion', handleMotionEvent, true);
+  sensorsEnabled = false;
+  btnSensors.textContent = 'Enable Sensors';
+  setMessage('sensors disabled');
+}
+
+///// Camera feed handling /////
+let cameraStream = null;
+async function enableCamera(){
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    cameraFeed.srcObject = cameraStream;
+    cameraFeed.style.display = 'block';
+    cameraEnabled = true;
+    btnCamera.textContent = 'Disable Camera';
+    setMessage('camera enabled');
+  } catch (err){
+    console.error('camera error', err);
+    setMessage('camera permission denied or error');
+  }
+}
+function disableCamera(){
+  if (cameraStream){
+    cameraStream.getTracks().forEach(t => t.stop());
+    cameraStream = null;
+  }
+  cameraFeed.srcObject = null;
+  cameraFeed.style.display = 'none';
+  cameraEnabled = false;
+  btnCamera.textContent = 'Enable Camera';
+  setMessage('camera disabled');
+}
+
+///// Recenter functionality /////
+function recenter(){
+  // set recenterQuat to inverse of current orientation so current forward becomes zero rotation
+  const inv = baseCamera.quaternion.clone().invert();
+  recenterQuat.copy(inv);
+  // zero velocity & offsets
+  velocity.set(0,0,0);
+  positionOffset.set(0,0,0);
+  baseCamera.position.set(0,0.2,0);
+  setMessage('recentered');
+}
+
+///// Toggle fullscreen /////
+async function goFullscreen(){
+  const el = document.documentElement;
+  if (!document.fullscreenElement) {
+    await el.requestFullscreen?.();
+    try {
+      // lock to landscape orientation if supported
+      if (screen.orientation && screen.orientation.lock) {
+        await screen.orientation.lock('landscape');
+      }
+    } catch(e){}
+  } else {
+    await document.exitFullscreen?.();
+    try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch(e){}
+  }
+}
+
+///// Pause toggle /////
+function togglePause(){
+  paused = !paused;
+  btnPause.textContent = paused ? 'Resume' : 'Pause Scene';
+  if (paused) setMessage('paused');
+  else setMessage('running');
+}
+
+///// Mouse / touch fallback controls for desktop testing /////
+let isPointerDown = false;
+let lastPointer = {x:0,y:0};
+function onPointerDown(e){
+  isPointerDown = true;
+  lastPointer.x = e.clientX;
+  lastPointer.y = e.clientY;
+}
+function onPointerMove(e){
+  if (!isPointerDown) return;
+  const dx = (e.clientX - lastPointer.x);
+  const dy = (e.clientY - lastPointer.y);
+  lastPointer.x = e.clientX; lastPointer.y = e.clientY;
+  // rotate baseCamera manually
+  const rotY = dx * 0.002;
+  const rotX = dy * 0.002;
+  baseCamera.rotation.order = 'YXZ';
+  baseCamera.rotation.y -= rotY;
+  baseCamera.rotation.x -= rotX;
+}
+function onPointerUp(){
+  isPointerDown = false;
+}
+window.addEventListener('pointerdown', onPointerDown);
+window.addEventListener('pointermove', onPointerMove);
+window.addEventListener('pointerup', onPointerUp);
+
+///// Render loop: render scene twice, once per eye /////
+function renderStereo(){
+  // compute cameras offsets
+  // left eye: translate -IPD/2 in local X
+  const eyeOffset = IPD/2;
+  const leftPos = new THREE.Vector3(-eyeOffset, 0, 0).applyQuaternion(baseCamera.quaternion).add(baseCamera.position);
+  const rightPos = new THREE.Vector3(eyeOffset, 0, 0).applyQuaternion(baseCamera.quaternion).add(baseCamera.position);
+
+  eyeLeft.position.copy(leftPos);
+  eyeRight.position.copy(rightPos);
+
+  // ensure cameras copy orientation
+  eyeLeft.quaternion.copy(baseCamera.quaternion);
+  eyeRight.quaternion.copy(baseCamera.quaternion);
+
+  // Render left
+  rendererLeft.setViewport(0,0, rendererLeft.domElement.width, rendererLeft.domElement.height);
+  rendererLeft.render(scene, eyeLeft);
+
+  // Render right
+  rendererRight.setViewport(0,0, rendererRight.domElement.width, rendererRight.domElement.height);
+  rendererRight.render(scene, eyeRight);
+}
+
+let lastFrameTime = performance.now();
+function animate(){
+  requestAnimationFrame(animate);
+  const now = performance.now();
+  const dt = (now - lastFrameTime)/1000;
+  lastFrameTime = now;
+  if (!paused){
+    // gentle animation: rotate the torus slightly so there is motion
+    tor.rotation.y += 0.2*dt;
+  }
+  // render stereo
+  renderStereo();
+}
+
+animate();
+
+///// UI bindings /////
+btnCamera.addEventListener('click', async ()=>{
+  if (!cameraEnabled) {
+    await enableCamera();
+  } else {
+    disableCamera();
+  }
+});
+
+btnSensors.addEventListener('click', async ()=>{
+  if (!sensorsEnabled) {
+    // request both orientation and motion if possible
+    try {
+      await requestSensorPermissions();
+      await requestMotionPermission();
+    } catch (e) {
+      // old browsers: try attaching directly
+      requestSensorPermissions();
+      requestMotionPermission();
+    }
+  } else {
+    disableSensors();
+  }
+});
+
+btnRecenter.addEventListener('click', recenter);
+btnFullscreen.addEventListener('click', goFullscreen);
+btnPause.addEventListener('click', togglePause);
+
+///// Initial messages and hints /////
+// detect availability of APIs
+function detectCapabilities(){
+  let s = [];
+  if ('DeviceOrientationEvent' in window) s.push('DeviceOrientation');
+  if ('DeviceMotionEvent' in window) s.push('DeviceMotion');
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) s.push('Camera');
+  setMessage('Ready — ' + (s.length ? s.join(', ') : 'no sensors detected') );
+}
+detectCapabil
